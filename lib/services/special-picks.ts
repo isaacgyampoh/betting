@@ -499,13 +499,32 @@ export const SPECIAL_LEGS = { min: 2, max: 3 } as const;
 export function choose(assessed: readonly Assessed[]): Assessed[] {
   const ranked = [...assessed].sort((a, b) => b.rating - a.rating);
 
-  type Combination = { picks: Assessed[]; total: number; probability: number; ideal: boolean; varied: number };
+  type Combination = {
+    picks: Assessed[];
+    total: number;
+    probability: number;
+    ideal: boolean;
+    varied: number;
+    /** Legs that compare the two teams rather than test a line. */
+    comparisons: number;
+  };
   let best: Combination | null = null;
 
   const better = (a: Combination, b: Combination | null) => {
     if (!b) return true;
     if (Math.abs(a.probability - b.probability) > 1e-9) return a.probability > b.probability;
     if (a.ideal !== b.ideal) return a.ideal;
+    /**
+     * Comparisons are preferred, but only between combinations that are otherwise equal.
+     *
+     * The instruction is that statistical winners become the primary focus and that over/under
+     * stops dominating every slip - and, in the same breath, that an inferior winner must never
+     * be chosen just to avoid a total. Those two only reconcile as a tie-break. It sits below
+     * the combined chance and below landing on the target, so it can never cost the slip either;
+     * it decides only which of two equally good slips goes out, and over a run of days that is
+     * enough to change the mix without ever lowering the bar.
+     */
+    if (a.comparisons !== b.comparisons) return a.comparisons > b.comparisons;
     if (a.picks.length !== b.picks.length) return a.picks.length < b.picks.length;
     if (a.varied !== b.varied) return a.varied > b.varied;
     return Math.abs(a.total - SPECIAL_TARGET) < Math.abs(b.total - SPECIAL_TARGET) - 1e-9;
@@ -524,6 +543,7 @@ export function choose(assessed: readonly Assessed[]): Assessed[] {
       probability: picks.reduce((t, c) => t * c.probability, 1),
       ideal: total >= SPECIAL_IDEAL.min - 1e-9 && total <= SPECIAL_IDEAL.max + 1e-9,
       varied: new Set(picks.map((c) => c.candidate.market.kind)).size,
+      comparisons: picks.filter((c) => c.candidate.market.structure === "WINNER").length,
     };
     if (better(combination, best)) best = combination;
   };
@@ -554,7 +574,9 @@ export function choose(assessed: readonly Assessed[]): Assessed[] {
  * truthful.
  */
 export type ChoiceDiagnostics = {
-  candidates: { fixture: string; kind: string; odds: number; probability: number; rating: number }[];
+  candidates: { fixture: string; kind: string; structure: string; odds: number; probability: number; rating: number }[];
+  /** Qualifying candidates by market structure, so a day's research mix is visible at a glance. */
+  byStructure: Record<string, number>;
   /** Distinct fixtures. Two legs on one match are never a slip, so this caps what is reachable. */
   fixtures: number;
   combinations: { considered: number; sameFixture: number; belowBand: number; aboveBand: number; inBand: number };
@@ -568,11 +590,16 @@ export function explainChoice(assessed: readonly Assessed[]): ChoiceDiagnostics 
     candidates: ranked.map((a) => ({
       fixture: `${a.candidate.event.home} v ${a.candidate.event.away}`,
       kind: a.candidate.market.kind,
+      structure: a.candidate.market.structure,
       odds: a.candidate.odds,
       probability: Number(a.probability.toFixed(4)),
       rating: a.rating,
     })),
     fixtures: new Set(ranked.map((a) => a.candidate.event.externalId)).size,
+    byStructure: ranked.reduce<Record<string, number>>((acc, a) => {
+      acc[a.candidate.market.structure] = (acc[a.candidate.market.structure] ?? 0) + 1;
+      return acc;
+    }, {}),
     combinations: { considered: 0, sameFixture: 0, belowBand: 0, aboveBand: 0, inBand: 0 },
     nearest: [],
   };

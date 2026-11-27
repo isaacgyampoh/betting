@@ -14,7 +14,7 @@ const cand = (id: string, kind: string, rating: number, odds: number, probabilit
     candidate: {
       event: { externalId: id, home: `H${id}`, away: `A${id}`, kickoffAt: new Date(), competition: null, country: null, status: "NOT_STARTED" },
       bookmaker: "sportybet",
-      market: { kind, side: "MATCH", period: "FT" },
+      market: { kind, side: "MATCH", period: "FT", structure: "TOTAL" },
       rawMarketName: "x",
       line: 9.5,
       outcome: "OVER",
@@ -218,5 +218,58 @@ describe("the day nine good selections published nothing", () => {
     expect(empty.candidates).toHaveLength(0);
     expect(empty.combinations.considered).toBe(0);
     expect(empty.fixtures).toBe(0);
+  });
+});
+
+/**
+ * Comparisons are preferred, but never at the cost of the slip.
+ *
+ * The instruction pulls two ways: make statistical winners the primary focus, and never choose an
+ * inferior winner just to avoid a total. The only honest reconciliation is a tie-break - it
+ * decides between equals and is powerless anywhere else.
+ */
+describe("preferring statistical winners without lowering the bar", () => {
+  const winner = (id: string, kind: string, rating: number, odds: number, probability: number) => {
+    const c = cand(id, kind, rating, odds, probability) as unknown as { candidate: { market: Record<string, unknown> } };
+    c.candidate.market = { ...c.candidate.market, structure: "WINNER" };
+    return c as unknown as Parameters<typeof choose>[0][number];
+  };
+
+  it("takes the comparison when two slips are otherwise identical", () => {
+    const got = choose([
+      cand("m1", "CORNERS", 80, 1.4, 0.8),
+      cand("m2", "SHOTS", 79, 1.4, 0.8),
+      winner("m3", "CORNERS", 80, 1.4, 0.8),
+      winner("m4", "SHOTS", 79, 1.4, 0.8),
+    ]);
+    expect(got).toHaveLength(2);
+    expect(got.every((p) => p.candidate.market.structure === "WINNER")).toBe(true);
+  });
+
+  /** The guard that matters: a better total still wins. The tie-break sits below the chance. */
+  it("never takes a worse comparison over a better total", () => {
+    const got = choose([
+      cand("m1", "CORNERS", 80, 1.4, 0.9),
+      cand("m2", "SHOTS", 79, 1.4, 0.9),
+      winner("m3", "CORNERS", 80, 1.4, 0.6),
+      winner("m4", "SHOTS", 79, 1.4, 0.6),
+    ]);
+    expect(got.every((p) => p.candidate.market.structure === "TOTAL")).toBe(true);
+  });
+
+  it("still publishes an all-total slip when no comparison qualifies", () => {
+    const got = choose([cand("m1", "CORNERS", 80, 1.45, 0.8), cand("m2", "SHOTS", 75, 1.4, 0.8)]);
+    expect(got).toHaveLength(2);
+    expect(got.every((p) => p.candidate.market.structure === "TOTAL")).toBe(true);
+  });
+
+  it("counts qualifying candidates by structure, so the day's mix is visible", () => {
+    const d = explainChoice([
+      cand("m1", "CORNERS", 80, 1.4, 0.8),
+      winner("m2", "SHOTS", 79, 1.4, 0.8),
+      winner("m3", "FOULS", 78, 1.4, 0.8),
+    ]);
+    expect(d.byStructure).toEqual({ TOTAL: 1, WINNER: 2 });
+    expect(d.candidates.filter((c) => c.structure === "WINNER")).toHaveLength(2);
   });
 });
