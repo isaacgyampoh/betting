@@ -112,7 +112,6 @@ describe("markets priced by the bookmaker that we still refuse", () => {
     "Player To Be Carded",
     "Match Cards",
     "Match Cards 1st Half",
-    "Match Shots Outside Box",
     "Shots 1X2",
     "1st Half - Total Corners",
     "Team 2nd half shots on target",
@@ -156,12 +155,20 @@ describe("what a selection is graded against", () => {
 
 describe("the supported set", () => {
   it("is small, and contains nothing from the forbidden families", () => {
-    // Five statistics across match, home and away. Small on purpose: every one of them is a
-    // statistic the provider populates on a real fixture and the bookmaker prices at team level.
-    expect(SUPPORTED_MARKETS.length).toBe(15);
+    // Seven statistics. Five carry match, home and away lines; saves and shots from outside the
+    // box are quoted at match level only, so they add one entry each rather than three. Still
+    // small on purpose: every one is a statistic the provider populates on a real fixture and a
+    // bookmaker prices at team level.
+    expect(SUPPORTED_MARKETS.length).toBe(17);
     for (const m of SUPPORTED_MARKETS) {
-      expect(["CORNERS", "SHOTS", "SHOTS_ON_TARGET", "FOULS", "OFFSIDES"]).toContain(m.kind);
+      expect(["CORNERS", "SHOTS", "SHOTS_ON_TARGET", "FOULS", "OFFSIDES", "SAVES", "SHOTS_OUTSIDE_BOX"]).toContain(m.kind);
       expect(isForbiddenMarket(marketLabel(m))).toBe(false);
+    }
+  });
+
+  it("quotes saves and outside-box shots on the match only, because no team line is priced", () => {
+    for (const kind of ["SAVES", "SHOTS_OUTSIDE_BOX"]) {
+      expect(SUPPORTED_MARKETS.filter((m) => m.kind === kind).map((m) => m.side)).toEqual(["MATCH"]);
     }
   });
 
@@ -202,11 +209,46 @@ describe("markets we can price but cannot settle", () => {
     }
   });
 
-  // The provider has both on all six; the bookmaker prices them only per player.
-  it("refuses saves and passes, which exist only as player markets", () => {
-    for (const name of ["Player Saves", "Player passes", "Saves Over/Under", "Passes Over/Under"]) {
+  /**
+   * Passes really are player-only. Saves are not, and this test used to say they were.
+   *
+   * The earlier survey concluded that the bookmaker priced saves "only as player markets", and
+   * on that basis saves were refused. Re-probing three fixtures on 2026-11-27 found
+   * "Saves Over/Under" quoted at match level by SportyBet and Football.com alike, 14 offers each,
+   * alongside the 115-offer "Player Saves" that had been mistaken for the whole picture. There is
+   * still no team passes market anywhere in the 300 distinct names, so passes stay out.
+   */
+  it("refuses passes, which exist only as player markets", () => {
+    for (const name of ["Player passes", "Player Passes", "Passes Over/Under", "Team Passes Over/Under"]) {
       expect(parseSpecialMarket(name)).toBeNull();
     }
+  });
+
+  it("still refuses saves at player level, where participation cannot be established", () => {
+    expect(parseSpecialMarket("Player Saves")).toBeNull();
+    expect(parseSpecialMarket("H2H Player Saves")).toBeNull();
+  });
+
+  /**
+   * The two markets the re-probe added, each settled from a field the provider already returns.
+   *
+   * Both were measured on ten finished fixtures from 2026-11-26: `saves` and `shotsOutsideBox`
+   * are populated on exactly the same five as `fouls`, which this feature already publishes and
+   * settles. Crucially neither ever read 0/0 - absent is null, which `actualFor` reports as
+   * unsettleable rather than as zero. That is the distinction that keeps throw-ins out.
+   */
+  it("publishes match saves and match shots from outside the box", () => {
+    expect(parseSpecialMarket("Saves Over/Under")).toEqual({ kind: "SAVES", side: "MATCH", period: "FT" });
+    expect(parseSpecialMarket("Match Shots Outside Box")).toEqual({
+      kind: "SHOTS_OUTSIDE_BOX",
+      side: "MATCH",
+      period: "FT",
+    });
+  });
+
+  /** A novelty market whose name contains "save" and which is not a saves line at all. */
+  it("is not fooled by a name that merely contains the word", () => {
+    expect(parseSpecialMarket("1X2 - DrawSave")).toBeNull();
   });
 
   // Red Cards appears only when a red was shown, and nothing can corroborate its absence.

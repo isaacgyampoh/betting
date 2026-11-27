@@ -143,6 +143,27 @@ export const INLINE_MARKET_IDS = [
   "900342", // Fouls Over/Under
   "900393", // Shots on Target Over/Under
   "900394", // Shots Over/Under
+
+  // Statistical groups added 2026-11-27, and the reason is worth stating plainly: this list is why
+  // the Daily Special published nothing but corners, shots, shots on target and fouls for its whole
+  // life. Those are the only four statistical groups above, so they were the only four the slip
+  // builder ever saw. Offsides had been mapped in lib/special-picks/markets.ts from the beginning
+  // and could never be selected, because nothing ever asked the bookmaker for it.
+  //
+  // Each id below was read off a live fixture (Nottingham Forest v Chelsea, 27 November) and every
+  // one settles from a field the stats provider already returns. The home and away variants matter
+  // more than they look: a fixture that offers only match lines gives the chooser one candidate,
+  // and the chooser needs candidates on *different* fixtures to build a slip at all.
+  "900396", // Offsides Over/Under
+  "900609", // Saves Over/Under
+  "900300", // Home Team Total Corners
+  "900301", // Away Team Total Corners
+  "900552", // Home Team Shots Over/Under
+  "900553", // Away Team Shots Over/Under
+  "900546", // Home Shots on Target Over/Under
+  "900547", // Away Shots on Target Over/Under
+  "900544", // Home Team Fouls Over/Under
+  "900545", // Away Team Fouls Over/Under
 ] as const;
 
 

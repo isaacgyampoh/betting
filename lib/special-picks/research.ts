@@ -41,6 +41,8 @@ const FIELD: Record<SpecialMarketKind, keyof TeamStatistics> = {
   SHOTS_ON_TARGET: "shotsOnGoal",
   FOULS: "fouls",
   OFFSIDES: "offsides",
+  SAVES: "saves",
+  SHOTS_OUTSIDE_BOX: "shotsOutsideBox",
 };
 
 type Sample = { observations: Observation[]; incomplete: number };

@@ -21,12 +21,24 @@
  *     GOAL returns a `Throw In` row. It is not populated: three of the six read 0/0 while the
  *     other three read 19/17, 13/19 and 17/15. A real match has throw-ins, so a reported 0 is a
  *     gap wearing a number, and settling an over against it loses a bet that won.
- *   * **Tackles, clearances, blocks, interceptions.** GOAL reported none of them in any of the
- *     six. Tackles are priced, thinly (2 offers); the rest are not priced either. Nothing to
- *     research with and nothing to settle from.
- *   * **Goalkeeper saves, passes.** GOAL has both on all six. The bookmaker prices them only as
- *     *player* markets - "Player Saves" (28 offers), "Player passes" (372) - and there is no team
- *     line to price against.
+ *   * **Tackles, clearances, blocks, interceptions.** GOAL reports none of them, on any fixture
+ *     checked in either survey, and `TeamStatistics` has no field for any of them. The 27
+ *     November probe found tackles priced properly after all - "Tackles Over/Under",
+ *     "Home Team Tackles Over/Under", "Away Team Tackles Over/Under", and 353 offers of
+ *     "Player tackles" - so the bookmaker side is no longer the objection. The provider side is,
+ *     and it is absolute: there is no tackle count to research a line from and none to settle it
+ *     against afterwards. This is the one category that a different statistics plan would unlock
+ *     and no amount of work here will.
+ *   * **Goalkeeper saves.** Published since 2026-11-27, and the entry above this one used to say
+ *     they were impossible. The first survey found "Player Saves" and concluded the bookmaker
+ *     priced saves only per player; re-probing three fixtures on 27 November found
+ *     "Saves Over/Under" quoted at match level by SportyBet and Football.com alike, 14 offers
+ *     each, sitting in the same response. The player market was real and the inference from it
+ *     was not. A market is absent when a probe fails to find it, which is not the same as the
+ *     bookmaker not offering it.
+ *   * **Passes.** Still out, and for the reason saves were wrongly given: of 300 distinct market
+ *     names across both bookmakers there is no team or match passes line at all, only
+ *     "Player passes" (407 offers).
  *   * **Cards and bookings.** The closest call, and still out. The bookmaker prices them properly
  *     ("Bookings - Over/Under", team totals, "Match Cards"), and GOAL gives Yellow Cards on all
  *     six. Red Cards appears on only two - the two where a red was shown - so "no row" has to be
@@ -47,7 +59,14 @@
 import type { TeamStatistics } from "@/lib/stats/types";
 
 /** The statistic a selection is about. Each one maps to a field we can read after the match. */
-export type SpecialMarketKind = "CORNERS" | "SHOTS" | "SHOTS_ON_TARGET" | "FOULS" | "OFFSIDES";
+export type SpecialMarketKind =
+  | "CORNERS"
+  | "SHOTS"
+  | "SHOTS_ON_TARGET"
+  | "FOULS"
+  | "OFFSIDES"
+  | "SAVES"
+  | "SHOTS_OUTSIDE_BOX";
 
 /** Whose count the line applies to. */
 export type SpecialSide = "MATCH" | "HOME" | "AWAY";
@@ -123,6 +142,14 @@ const BY_NAME: Record<string, SpecialMarket> = {
   "home team fouls over/under": { kind: "FOULS", side: "HOME", period: "FT" },
   "away team fouls over/under": { kind: "FOULS", side: "AWAY", period: "FT" },
 
+  // --- goalkeeper saves ---
+  // One market name, priced identically by both bookmakers. There is no team variant: "Player
+  // Saves" is the deep one (115 offers) and is out with the rest of the player markets.
+  "saves over/under": { kind: "SAVES", side: "MATCH", period: "FT" },
+
+  // --- shots from outside the box ---
+  "match shots outside box": { kind: "SHOTS_OUTSIDE_BOX", side: "MATCH", period: "FT" },
+
   // --- offsides ---
   "offsides over/under": { kind: "OFFSIDES", side: "MATCH", period: "FT" },
   "home offsides over/under": { kind: "OFFSIDES", side: "HOME", period: "FT" },
@@ -154,7 +181,15 @@ export function actualFor(market: SpecialMarket, stats: TeamStatistics[]): numbe
   if (!home || !away) return null;
 
   const field = (
-    { CORNERS: "corners", SHOTS: "shotsTotal", SHOTS_ON_TARGET: "shotsOnGoal", FOULS: "fouls", OFFSIDES: "offsides" } as const
+    {
+      CORNERS: "corners",
+      SHOTS: "shotsTotal",
+      SHOTS_ON_TARGET: "shotsOnGoal",
+      FOULS: "fouls",
+      OFFSIDES: "offsides",
+      SAVES: "saves",
+      SHOTS_OUTSIDE_BOX: "shotsOutsideBox",
+    } as const
   )[market.kind];
   const h = home[field];
   const a = away[field];
@@ -172,6 +207,8 @@ export function marketLabel(market: SpecialMarket): string {
     SHOTS_ON_TARGET: "shots on target",
     FOULS: "fouls",
     OFFSIDES: "offsides",
+    SAVES: "goalkeeper saves",
+    SHOTS_OUTSIDE_BOX: "shots from outside the box",
   }[market.kind];
   const side = { MATCH: "Match", HOME: "Home team", AWAY: "Away team" }[market.side];
   return `${side} ${kind}`;
