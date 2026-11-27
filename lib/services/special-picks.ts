@@ -229,6 +229,9 @@ export async function generateSpecialPicks(now = new Date(), threshold: Threshol
 
   const chosen = choose(assessed);
   if (!chosen.length) {
+    // Logged in full, because "nothing qualified" and "plenty qualified and none of it multiplied
+    // to 2.00" are opposite problems and the sentence below cannot tell them apart on its own.
+    logger.warn("special.no_combination", { date, ...explainChoice(assessed) });
     return {
       date,
       published: 0,
@@ -338,7 +341,32 @@ export async function generateSpecialPicks(now = new Date(), threshold: Threshol
  */
 export const SPECIAL_TARGET = 2;
 export const SPECIAL_IDEAL = { min: 1.99, max: 2.01 } as const;
-export const SPECIAL_BAND = { min: 1.9, max: 2.1 } as const;
+
+/**
+ * The band was 1.90-2.10 and that is why the product went four days without a slip.
+ *
+ * The two constraints came into conflict, and the conflict was created by fixing the other one.
+ * Before the +5% edge gate existed, qualifying legs were priced 1.04-1.35 and any two of them
+ * multiplied to roughly 2.00 - which is exactly how 1.04 x 1.20 = 1.248 was published as a day's
+ * work. The gate removed those legs on purpose, because a short price against a high estimate is a
+ * losing bet. What is left qualifying is priced 1.49-2.31, and two of *those* overshoot 2.10.
+ *
+ * Measured on 2026-11-27: nine selections passed every quality gate, on three distinct fixtures,
+ * and all 32 combinations that were not two lines on one match came out above the band. The
+ * cheapest legitimate pair was 1.49 x 1.50 = 2.235, missing the ceiling by 0.135. The research was
+ * not the problem; the arithmetic was.
+ *
+ * So the ceiling moves and the floor barely does, because the two ends are not the same promise.
+ * The floor protects what the user is handed back for their stake, and it is what stops a slip
+ * being padded out with near-certainties - the original failure. The ceiling only keeps the
+ * product recognisable as "about two odds", and a longer price that clears the edge gate is a
+ * better bet than a shorter one, not a worse one.
+ *
+ * This is a product decision as much as an engineering one and it is deliberately one constant:
+ * it changes what every user is handed, and it rests on one day's measurement plus the thirteen
+ * slips published so far, which is thin. Narrow it back and the drought returns.
+ */
+export const SPECIAL_BAND = { min: 1.85, max: 2.3 } as const;
 
 /** Legs on a slip. Two or three, never one, never four. */
 export const SPECIAL_LEGS = { min: 2, max: 3 } as const;
@@ -402,6 +430,72 @@ export function choose(assessed: readonly Assessed[]): Assessed[] {
   }
 
   return best ? (best as Combination).picks : [];
+}
+
+/**
+ * Why a day's qualifying research did not become a slip.
+ *
+ * `choose` returns an empty array for two completely different reasons - there was nothing worth
+ * publishing, or there was plenty and no subset of it multiplied into the band - and the log said
+ * the same thing for both. On 2026-11-27 nine selections passed every quality gate and the day
+ * still published nothing; without this there was no way to tell whether the research had failed
+ * or the arithmetic had, which are opposite problems with opposite fixes.
+ *
+ * Pure, and separate from `choose` itself: the chooser's job is to pick, and threading counters
+ * through it would make the part that must stay simple carry the part that only has to be
+ * truthful.
+ */
+export type ChoiceDiagnostics = {
+  candidates: { fixture: string; kind: string; odds: number; probability: number; rating: number }[];
+  /** Distinct fixtures. Two legs on one match are never a slip, so this caps what is reachable. */
+  fixtures: number;
+  combinations: { considered: number; sameFixture: number; belowBand: number; aboveBand: number; inBand: number };
+  /** The combinations that came closest to the band, worst miss first discarded. */
+  nearest: { total: number; legs: number; miss: number }[];
+};
+
+export function explainChoice(assessed: readonly Assessed[]): ChoiceDiagnostics {
+  const ranked = [...assessed];
+  const d: ChoiceDiagnostics = {
+    candidates: ranked.map((a) => ({
+      fixture: `${a.candidate.event.home} v ${a.candidate.event.away}`,
+      kind: a.candidate.market.kind,
+      odds: a.candidate.odds,
+      probability: Number(a.probability.toFixed(4)),
+      rating: a.rating,
+    })),
+    fixtures: new Set(ranked.map((a) => a.candidate.event.externalId)).size,
+    combinations: { considered: 0, sameFixture: 0, belowBand: 0, aboveBand: 0, inBand: 0 },
+    nearest: [],
+  };
+
+  const near: { total: number; legs: number; miss: number }[] = [];
+  const consider = (picks: Assessed[]) => {
+    d.combinations.considered++;
+    if (new Set(picks.map((c) => c.candidate.event.externalId)).size !== picks.length) {
+      d.combinations.sameFixture++;
+      return;
+    }
+    const total = picks.reduce((t, c) => t * c.candidate.odds, 1);
+    if (total < SPECIAL_BAND.min - 1e-9) {
+      d.combinations.belowBand++;
+      near.push({ total: Number(total.toFixed(3)), legs: picks.length, miss: Number((SPECIAL_BAND.min - total).toFixed(3)) });
+    } else if (total > SPECIAL_BAND.max + 1e-9) {
+      d.combinations.aboveBand++;
+      near.push({ total: Number(total.toFixed(3)), legs: picks.length, miss: Number((total - SPECIAL_BAND.max).toFixed(3)) });
+    } else {
+      d.combinations.inBand++;
+    }
+  };
+
+  for (let i = 0; i < ranked.length; i++) {
+    for (let j = i + 1; j < ranked.length; j++) {
+      consider([ranked[i], ranked[j]]);
+      for (let k = j + 1; k < ranked.length; k++) consider([ranked[i], ranked[j], ranked[k]]);
+    }
+  }
+  d.nearest = near.sort((a, b) => a.miss - b.miss).slice(0, 5);
+  return d;
 }
 
 /** The combined price of a set of legs, rounded the way it is stored and displayed. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choose, combinedOdds, SPECIAL_BAND, SPECIAL_IDEAL, SPECIAL_LEGS } from "@/lib/services/special-picks";
+import { choose, combinedOdds, explainChoice, SPECIAL_BAND, SPECIAL_IDEAL, SPECIAL_LEGS } from "@/lib/services/special-picks";
 
 /**
  * Which matches go on the day's slip.
@@ -134,5 +134,89 @@ describe("the combined price", () => {
 
   it("is one for an empty slip, so a missing leg cannot read as a price", () => {
     expect(combinedOdds([])).toBe(1);
+  });
+});
+
+/**
+ * The four-day drought of 2026-11-23 to 2026-11-26, and why widening the band was the fix.
+ *
+ * These pin the real measurement rather than the rule in the abstract. On 2026-11-27 the generator
+ * found nine selections that passed every quality gate and published nothing, and the reason was
+ * not visible anywhere: `choose` returns an empty array both when the research was poor and when
+ * the research was fine and no subset of it multiplied into the band, which are opposite problems.
+ *
+ * The numbers below are the ones the live run actually produced.
+ */
+describe("the day nine good selections published nothing", () => {
+  /** The real shape: nine candidates, six of them on one fixture, three fixtures in all. */
+  const realDay = () => [
+    cand("brno", "SHOTS", 60.3, 2.31, 0.62),
+    cand("brno", "SHOTS_ON_TARGET", 59.6, 2.17, 0.65),
+    cand("qadsiah", "SHOTS", 58.5, 2.01, 0.67),
+    cand("brno", "SHOTS", 69.2, 1.97, 0.75),
+    cand("brno", "SHOTS", 67.0, 1.69, 0.75),
+    cand("brno", "SHOTS_ON_TARGET", 61.0, 1.69, 0.7),
+    cand("qadsiah", "SHOTS_ON_TARGET", 64.3, 1.65, 0.75),
+    cand("brno", "SHOTS", 66.1, 1.5, 0.75),
+    cand("alanya", "SHOTS", 60.8, 1.49, 0.73),
+  ];
+
+  it("explains the refusal instead of just producing nothing", () => {
+    const d = explainChoice(realDay());
+    expect(d.candidates).toHaveLength(9);
+    // Six of the nine sit on one match, which is what makes the day unwinnable: two lines on one
+    // fixture are nearly one bet, so most of the combinations were never available.
+    expect(d.fixtures).toBe(3);
+    expect(d.combinations.considered).toBe(120);
+    expect(d.combinations.sameFixture).toBe(88);
+    // Everything legitimate overshot. Nothing was too cheap - the edge gate had already removed
+    // the cheap legs, which is precisely why the ceiling became the binding constraint.
+    expect(d.combinations.belowBand).toBe(0);
+    expect(d.combinations.inBand).toBeGreaterThan(0);
+  });
+
+  /**
+   * `nearest` is the list of combinations that missed, so that a day which published nothing can
+   * still say how close it came. Anything inside the band is not a miss and must not appear in it
+   * - under the widened band 2.235 is the slip itself, and listing it as a near miss would be the
+   * diagnostic describing its own success as a failure.
+   */
+  it("lists only the combinations that missed, closest first", () => {
+    const d = explainChoice(realDay());
+    expect(d.nearest.length).toBeGreaterThan(0);
+    for (const n of d.nearest) {
+      const inBand = n.total >= SPECIAL_BAND.min - 1e-9 && n.total <= SPECIAL_BAND.max + 1e-9;
+      expect(inBand, `${n.total} is inside the band and is not a miss`).toBe(false);
+      expect(n.miss).toBeGreaterThan(0);
+    }
+    expect(d.nearest.map((n) => n.miss)).toEqual([...d.nearest.map((n) => n.miss)].sort((a, b) => a - b));
+  });
+
+  it("publishes that pair under the widened band", () => {
+    const got = choose(realDay());
+    expect(got.length).toBeGreaterThanOrEqual(2);
+    expect(total(got)).toBeLessThanOrEqual(SPECIAL_BAND.max + 1e-9);
+    expect(total(got)).toBeGreaterThanOrEqual(SPECIAL_BAND.min - 1e-9);
+    // Never two lines on the same match, however well they price.
+    expect(new Set(got.map((p) => p.candidate.event.externalId)).size).toBe(got.length);
+  });
+
+  /**
+   * The floor is the half of the band that must not move far. It is what stopped the slip being
+   * padded with near-certainties, which is how 1.04 x 1.20 = 1.248 was once a day's work.
+   */
+  it("still refuses a pair of short prices that adds up to nothing", () => {
+    expect(choose([cand("m1", "SHOTS", 80, 1.04, 0.84), cand("m2", "CORNERS", 79, 1.2, 0.89)])).toEqual([]);
+  });
+
+  it("still refuses a combination that is no longer about two odds", () => {
+    expect(choose([cand("m1", "SHOTS", 80, 1.9, 0.6), cand("m2", "CORNERS", 79, 1.8, 0.6)])).toEqual([]);
+  });
+
+  it("counts a day with no candidates at all as a different thing from a day that overshot", () => {
+    const empty = explainChoice([]);
+    expect(empty.candidates).toHaveLength(0);
+    expect(empty.combinations.considered).toBe(0);
+    expect(empty.fixtures).toBe(0);
   });
 });
