@@ -184,7 +184,11 @@ class _Leg extends StatelessWidget {
           ),
           const SizedBox(height: GcSpace.sm),
           Text(
-            '${_markets[leg.marketKind] ?? leg.marketLabel.toLowerCase()} — ${leg.selection}',
+            // A comparison already reads as a sentence - "Werder Bremen - most corners" - so it
+            // is printed alone. A total names only the side of its line and needs the statistic.
+            leg.isComparison
+                ? leg.selection
+                : '${_markets[leg.marketKind] ?? leg.marketLabel.toLowerCase()} — ${leg.selection}',
             style: GcType.bodyStrong.copyWith(fontSize: 14),
           ),
           const SizedBox(height: 2),

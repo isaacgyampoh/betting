@@ -1494,6 +1494,7 @@ class SpecialPick {
     required this.line,
     required this.isOver,
     this.selectionText,
+    this.structure = 'TOTAL',
     required this.bookmaker,
     required this.odds,
     required this.probability,
@@ -1519,6 +1520,12 @@ class SpecialPick {
   /// Null on a comparison market, which has no line.
   final double? line;
   final bool isOver;
+
+  /// TOTAL (a line) or WINNER (which side records more of the statistic).
+  final String structure;
+
+  /// True when this leg compares the two teams rather than testing a line.
+  bool get isComparison => structure == 'WINNER';
 
   /// The selection as the server worded it, e.g. "Werder Bremen - most corners".
   ///
@@ -1581,6 +1588,7 @@ class SpecialPick {
       line: (market['line'] as num?)?.toDouble(),
       isOver: (market['outcome'] as String?) != 'UNDER',
       selectionText: market['selection'] as String?,
+      structure: market['structure'] as String? ?? 'TOTAL',
       bookmaker: price['bookmaker'] as String?,
       odds: (price['odds'] as num?)?.toDouble(),
       probability: (json['probability'] as num?)?.toDouble() ?? 0,

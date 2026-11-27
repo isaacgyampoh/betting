@@ -622,9 +622,10 @@ export function describeSelection(
   home: string,
   away: string,
 ): string {
-  if (structure !== "WINNER") {
-    return `${outcome === "OVER" ? "Over" : "Under"} ${line} ${label.toLowerCase()}`;
-  }
+  // A total names only the side of the line. Every surface already prints the statistic next to
+  // it - "corners - Over 7.5" - and repeating it here produced "corners - Over 7.5 match corners"
+  // on the app's own card.
+  if (structure !== "WINNER") return `${outcome === "OVER" ? "Over" : "Under"} ${line}`;
   const stat = label.replace(/^most /i, "").toLowerCase();
   if (outcome === "DRAW") return `Equal ${stat}`;
   return `${outcome === "HOME" ? home : away} - most ${stat}`;

@@ -60,8 +60,10 @@ describe("saying what was predicted", () => {
   });
 
   it("still reads a total the way it always did", () => {
-    expect(describeSelection("TOTAL", "OVER", 9.5, "Match corners", "A", "B")).toBe("Over 9.5 match corners");
-    expect(describeSelection("TOTAL", "UNDER", 23.5, "Match shots", "A", "B")).toBe("Under 23.5 match shots");
+    // The statistic is not repeated: every surface prints it alongside, and including it here
+    // rendered "corners - Over 7.5 match corners" on the app's card.
+    expect(describeSelection("TOTAL", "OVER", 9.5, "Match corners", "A", "B")).toBe("Over 9.5");
+    expect(describeSelection("TOTAL", "UNDER", 23.5, "Match shots", "A", "B")).toBe("Under 23.5");
   });
 
   it("labels a comparison as most, not as a side", () => {
