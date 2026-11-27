@@ -7,8 +7,9 @@ import { lookupMatch } from "@/lib/services/stats";
 import { assess, DEFAULT_THRESHOLD, edge, quality, qualifies, type Threshold } from "@/lib/special-picks/assess";
 import { fixtureAllowedOn } from "@/lib/special-picks/fixture-date";
 import { candidatesFrom, dedupe, type SpecialCandidate } from "@/lib/special-picks/candidates";
+import { compareTeams } from "@/lib/special-picks/compare";
 import { marketLabel } from "@/lib/special-picks/markets";
-import { coverage, describeEvidence, MIN_COVERAGE, research } from "@/lib/special-picks/research";
+import { researchSides, coverage, describeEvidence, MIN_COVERAGE, research } from "@/lib/special-picks/research";
 
 /**
  * Daily Special Picks: up to two researched selections a day, in specialist statistical markets.
@@ -106,6 +107,96 @@ type Assessed = {
   evidence: Record<string, unknown>;
 };
 
+/**
+ * Whether comparison markets may be published, read from the database on every run.
+ *
+ * They clear exactly the same gates as a total - the same minimum edge over the price, the same
+ * rating floor, the same sample minimum - so this is not a quality exemption. It exists because
+ * the probability behind them has not yet been validated against history, and a model that has
+ * never been scored against out-of-sample matches should be switchable off by whoever is watching
+ * the record, without waiting for a deploy.
+ *
+ * Default on. A missing row means nobody has turned them off, and failing closed here would hide
+ * the feature behind an invisible switch nobody knew to set.
+ */
+async function winnersEnabled(): Promise<boolean> {
+  try {
+    const row = await db.appSetting.findUnique({ where: { key: "special.winners.enabled" } });
+    if (!row) return true;
+    return row.value !== false && row.value !== "false" && row.value !== 0;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Scores a comparison candidate, or returns null if it does not earn a place.
+ *
+ * Held to the same bar as a total: the same minimum edge over the bookmaker's price, the same
+ * rating floor. What differs is only how the probability is arrived at - an empirical comparison
+ * of the two sides' recent counts instead of a hit rate against a line - so a winner market
+ * cannot slip onto a slip on an easier test than the markets beside it.
+ *
+ * The DRAW outcome is scored like any other. It is a real outcome on these markets, and on a
+ * low-count statistic such as offsides or saves it is a common one.
+ */
+async function assessWinner(
+  candidate: SpecialCandidate,
+  match: { id: number; home: { id: number }; away: { id: number } },
+  threshold: Threshold,
+): Promise<Assessed | null> {
+  const sides = await researchSides(candidate.market.kind, match.home.id, match.away.id).catch((err: unknown) => {
+    logger.warn("special.research_sides_failed", { fixture: match.id, err: String(err) });
+    return null;
+  });
+  if (!sides) return null;
+
+  const c = compareTeams(sides.home, sides.away);
+  if (!c) return null;
+
+  const outcome = candidate.outcome as "HOME" | "DRAW" | "AWAY";
+  const probability = c.probability[outcome];
+  const value = edge(probability, candidate.odds);
+  if (value === null || value < threshold.minEdge) return null;
+  if (c.sample < threshold.minSample) return null;
+  if (probability < threshold.minProbability) return null;
+
+  // The rating is built from the same ingredients as a total's: how likely we think it is, how
+  // much history is behind it, and whether the price rewards it. There is no "distance from the
+  // line" term because a comparison has no line; its place is taken by how decisively the two
+  // sides separate, which is the margin between the winning probability and the next one.
+  const sorted = [c.probability.HOME, c.probability.DRAW, c.probability.AWAY].sort((x, y) => y - x);
+  const separation = Math.min((sorted[0] - sorted[1]) / 0.4, 1);
+  const depth = Math.min(c.sample / 10, 1);
+  const priced = Math.max(-0.5, Math.min(value, 0.5));
+  const rating = Math.round((probability * 50 + separation * 25 + depth * 15 + priced * 20) * 1000) / 1000;
+  if (rating < threshold.minRating) return null;
+
+  const who = outcome === "DRAW" ? "level" : outcome === "HOME" ? "the home side" : "the away side";
+  const stat = candidate.market.kind.toLowerCase().replace(/_/g, " ");
+  return {
+    candidate,
+    statsFixtureId: match.id,
+    rating,
+    confidence: rating >= 65 && c.sample >= 8 ? "high" : rating >= 55 ? "medium" : "low",
+    probability,
+    reason:
+      `Over their last ${c.used.home} and ${c.used.away} matches${c.venueMatched ? " at this venue" : ""}, ` +
+      `the sides averaged ${c.mean.home.toFixed(1)} and ${c.mean.away.toFixed(1)} ${stat}; ` +
+      `comparing those records head to head finishes ${who} in front ${(c.observed[outcome] * 100).toFixed(0)}% of the time.`,
+    evidence: {
+      sample: c.sample,
+      used: c.used,
+      observed: c.observed,
+      probabilities: c.probability,
+      mean: c.mean,
+      venueMatched: c.venueMatched,
+      incomplete: sides.incomplete,
+      structure: "WINNER",
+    },
+  };
+}
+
 export async function generateSpecialPicks(now = new Date(), threshold: Threshold = DEFAULT_THRESHOLD): Promise<SpecialResult> {
   const date = ghanaDate(now);
   // Research takes minutes, so the pre-publication check below needs a later clock than this one.
@@ -172,6 +263,7 @@ export async function generateSpecialPicks(now = new Date(), threshold: Threshol
     .slice(0, RESEARCH_BUDGET_FIXTURES);
 
   const assessed: Assessed[] = [];
+  const allowWinners = await winnersEnabled();
 
   for (const [, group] of shortlist) {
     const ev = group[0].event;
@@ -185,6 +277,21 @@ export async function generateSpecialPicks(now = new Date(), threshold: Threshol
     }
 
     for (const candidate of group) {
+      /**
+       * A comparison is researched and judged differently, and this is where the two paths part.
+       *
+       * It needs each side's own counts rather than one merged sample, and it is scored by
+       * `compareTeams` rather than by a hit rate against a line. Everything after - the value
+       * gate, the rating, the publication threshold - is deliberately shared, because a
+       * comparison that cannot clear the same bar as a total has no business on the same slip.
+       */
+      if (candidate.market.structure === "WINNER") {
+        if (!allowWinners) continue;
+        const w = await assessWinner(candidate, match, threshold);
+        if (w) assessed.push(w);
+        continue;
+      }
+
       const r = await research(candidate.market, match.home.id, match.away.id).catch((err: unknown) => {
         logger.warn("special.research_failed", { home: ev.home, err: String(err) });
         return null;
@@ -194,7 +301,7 @@ export async function generateSpecialPicks(now = new Date(), threshold: Threshol
       // A statistic the competition does not reliably carry is not evidence.
       if (coverage(r) < MIN_COVERAGE) continue;
 
-      const a = assess(r.observations, candidate.line, candidate.outcome);
+      const a = assess(r.observations, candidate.line as number, candidate.outcome as "OVER" | "UNDER");
       if (!a) continue;
 
       const value = edge(a.probability, candidate.odds);
@@ -207,7 +314,7 @@ export async function generateSpecialPicks(now = new Date(), threshold: Threshol
         rating: q.rating,
         confidence: q.confidence,
         probability: a.probability,
-        reason: describeEvidence(r, candidate.line, candidate.outcome, candidate.market.side),
+        reason: describeEvidence(r, candidate.line as number, candidate.outcome as "OVER" | "UNDER", candidate.market.side),
         evidence: {
           sample: a.sample,
           hitRate: Number(a.hitRate.toFixed(3)),
@@ -300,6 +407,7 @@ export async function generateSpecialPicks(now = new Date(), threshold: Threshol
           kickoffAt: c.event.kickoffAt,
           marketKind: c.market.kind,
           marketSide: c.market.side,
+          marketStructure: c.market.structure,
           marketPeriod: c.market.period,
           line: c.line,
           outcome: c.outcome,
@@ -498,6 +606,30 @@ export function explainChoice(assessed: readonly Assessed[]): ChoiceDiagnostics 
   return d;
 }
 
+/**
+ * The selection in words, built once on the server so every surface agrees.
+ *
+ * A comparison market read as "Match corners HOME" tells a user nothing. Naming the team is the
+ * difference between a label and a sentence: "Werder Bremen - most corners" is what was actually
+ * predicted. Built here rather than in each client because the share image, the share page, the
+ * API and the Flutter app must not drift from one another.
+ */
+export function describeSelection(
+  structure: "TOTAL" | "WINNER",
+  outcome: string,
+  line: number | null,
+  label: string,
+  home: string,
+  away: string,
+): string {
+  if (structure !== "WINNER") {
+    return `${outcome === "OVER" ? "Over" : "Under"} ${line} ${label.toLowerCase()}`;
+  }
+  const stat = label.replace(/^most /i, "").toLowerCase();
+  if (outcome === "DRAW") return `Equal ${stat}`;
+  return `${outcome === "HOME" ? home : away} - most ${stat}`;
+}
+
 /** The combined price of a set of legs, rounded the way it is stored and displayed. */
 export function combinedOdds(odds: readonly number[]): number {
   return Math.round(odds.reduce((t, o) => t * o, 1) * 1000) / 1000;
@@ -506,7 +638,23 @@ export function combinedOdds(odds: readonly number[]): number {
 export type PublishedSpecialPick = {
   position: number;
   match: { home: string; away: string; competition: string | null; country: string | null; kickoffAt: string };
-  market: { kind: string; side: string; label: string; line: number; outcome: "OVER" | "UNDER" };
+  /**
+   * `structure` is new and every existing consumer predates it, so it is additive: a TOTAL still
+   * carries the `line` and `OVER`/`UNDER` it always did. A WINNER carries `line: null` and an
+   * outcome of `HOME`, `DRAW` or `AWAY`, and a client that does not understand it should show the
+   * label rather than guess.
+   */
+  market: {
+    kind: string;
+    side: string;
+    structure: "TOTAL" | "WINNER";
+    label: string;
+    /** Null on a WINNER, which compares two counts and has no line. */
+    line: number | null;
+    outcome: "OVER" | "UNDER" | "HOME" | "DRAW" | "AWAY";
+    /** The selection in words, e.g. "Over 9.5" or "Werder Bremen — most corners". */
+    selection: string;
+  };
   price: { bookmaker: string | null; odds: number | null; checkedAt: string | null };
   /** Our own estimate. Never a price, and labelled as an estimate wherever it is shown. */
   probability: number;
@@ -605,13 +753,24 @@ function toView(r: SpecialPickRow): PublishedSpecialPick {
       country: r.country,
       kickoffAt: r.kickoffAt.toISOString(),
     },
-    market: {
-      kind: r.marketKind,
-      side: r.marketSide,
-      label: marketLabel({ kind: r.marketKind as never, side: r.marketSide as never, period: r.marketPeriod as never }),
-      line: Number(r.line),
-      outcome: r.outcome as "OVER" | "UNDER",
-    },
+    market: (() => {
+      const m = {
+        kind: r.marketKind as never,
+        side: r.marketSide as never,
+        period: r.marketPeriod as never,
+        structure: (r.marketStructure ?? "TOTAL") as "TOTAL" | "WINNER",
+      };
+      const outcome = r.outcome as "OVER" | "UNDER" | "HOME" | "DRAW" | "AWAY";
+      return {
+        kind: r.marketKind,
+        side: r.marketSide,
+        structure: m.structure,
+        label: marketLabel(m),
+        line: r.line === null || r.line === undefined ? null : Number(r.line),
+        outcome,
+        selection: describeSelection(m.structure, outcome, r.line === null ? null : Number(r.line), marketLabel(m), r.homeTeam, r.awayTeam),
+      };
+    })(),
     price: {
       bookmaker: r.bookmaker,
       odds: r.odds === null ? null : Number(r.odds),

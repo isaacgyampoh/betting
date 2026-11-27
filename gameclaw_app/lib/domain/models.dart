@@ -1493,6 +1493,7 @@ class SpecialPick {
     required this.marketKind,
     required this.line,
     required this.isOver,
+    this.selectionText,
     required this.bookmaker,
     required this.odds,
     required this.probability,
@@ -1515,8 +1516,17 @@ class SpecialPick {
   /// How the server words the market, e.g. "Match corners". Never re-worded here.
   final String marketLabel;
   final String marketKind;
-  final double line;
+  /// Null on a comparison market, which has no line.
+  final double? line;
   final bool isOver;
+
+  /// The selection as the server worded it, e.g. "Werder Bremen - most corners".
+  ///
+  /// Preferred over anything built here. A comparison market has no line and no over/under, so
+  /// the local fallback below would render it as "Over 0" - a sentence that is not merely ugly
+  /// but names the wrong bet. The server builds this once so the app, the share page, the share
+  /// image and the API cannot drift apart.
+  final String? selectionText;
 
   /// The bookmaker the price was read from. Null means it was published without a verified price.
   final String? bookmaker;
@@ -1542,7 +1552,13 @@ class SpecialPick {
   /// Chance times price, minus the stake. Null without a price, because it cannot be computed.
   double? get value => odds == null ? null : probability * odds! - 1;
 
-  String get selection => '${isOver ? 'Over' : 'Under'} ${_trimLine(line)}';
+  String get selection {
+    final given = selectionText;
+    if (given != null && given.isNotEmpty) return given;
+    final l = line;
+    if (l == null) return marketLabel;
+    return '${isOver ? 'Over' : 'Under'} ${_trimLine(l)}';
+  }
 
   static String _trimLine(double line) =>
       line == line.roundToDouble() ? line.toStringAsFixed(0) : line.toString();
@@ -1562,8 +1578,9 @@ class SpecialPick {
       kickoffUtc: DateTime.parse(match['kickoffAt'] as String).toUtc(),
       marketLabel: market['label'] as String? ?? '',
       marketKind: market['kind'] as String? ?? '',
-      line: (market['line'] as num?)?.toDouble() ?? 0,
+      line: (market['line'] as num?)?.toDouble(),
       isOver: (market['outcome'] as String?) != 'UNDER',
+      selectionText: market['selection'] as String?,
       bookmaker: price['bookmaker'] as String?,
       odds: (price['odds'] as num?)?.toDouble(),
       probability: (json['probability'] as num?)?.toDouble() ?? 0,

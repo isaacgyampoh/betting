@@ -1,5 +1,5 @@
 import type { BookmakerEventInfo, RawMarket } from "@/lib/bookmakers/types";
-import { isForbiddenMarket, parseSpecialMarket, type SpecialMarket } from "@/lib/special-picks/markets";
+import { classifyMarket, type SpecialMarket } from "@/lib/special-picks/markets";
 
 /**
  * Turning a bookmaker's priced offers into things we could publish.
@@ -22,10 +22,14 @@ export type SpecialCandidate = {
   market: SpecialMarket;
   /** The bookmaker's own name for the market, kept verbatim so a later rename is traceable. */
   rawMarketName: string;
-  line: number;
-  outcome: "OVER" | "UNDER";
+  /** The half-number line for a TOTAL. Null on a WINNER, which compares two counts. */
+  line: number | null;
+  outcome: SpecialOutcome;
   odds: number;
 };
+
+/** OVER/UNDER for a line; HOME/DRAW/AWAY for a comparison, where DRAW means equal counts. */
+export type SpecialOutcome = "OVER" | "UNDER" | "HOME" | "DRAW" | "AWAY";
 
 /** The subset of an offer this needs; matches the adapter's FixtureOffer. */
 type Offer = { raw: RawMarket; odds: number };
@@ -59,6 +63,21 @@ export function parseOutcome(outcomeName: string | undefined): "OVER" | "UNDER" 
 }
 
 /**
+ * The side of a three-way comparison, from the bookmaker's own outcome name.
+ *
+ * Both bookmakers send exactly "Home", "Draw" and "Away" on these markets, read off the live
+ * fixture rather than assumed. Anything else is refused: a comparison whose side we had to guess
+ * is a bet on the wrong team half the time.
+ */
+export function parseWinnerOutcome(outcomeName: string | undefined): "HOME" | "DRAW" | "AWAY" | null {
+  const n = (outcomeName ?? "").trim().toLowerCase();
+  if (n === "home") return "HOME";
+  if (n === "away") return "AWAY";
+  if (n === "draw" || n === "equal" || n === "tie") return "DRAW";
+  return null;
+}
+
+/**
  * Whole-number lines are refused.
  *
  * A line of exactly 10 can be settled as a push - stake returned - and this feature has no VOID
@@ -81,19 +100,37 @@ export function candidatesFrom(bookmaker: string, fixtures: readonly FixtureOffe
       const name = offer.raw.marketName;
       if (!name) continue;
 
-      // Checked here as well as inside parseSpecialMarket. The duplication is deliberate: this is
-      // the boundary where a bookmaker's whole catalogue arrives, and the brief's hardest rule is
-      // that result and goals markets must never reach a daily slot.
-      if (isForbiddenMarket(name)) continue;
+      /**
+       * One classification, not two.
+       *
+       * This used to call `isForbiddenMarket` here as well as inside the registry lookup, and the
+       * duplication was described as deliberate defence in depth. It was not defence: the two
+       * checks disagreed. "Corners 1X2" is a statistical comparison that the registry maps and
+       * the forbidden patterns reject, so the market was discovered, priced, mapped - and
+       * discarded one line before it could become a candidate.
+       *
+       * `classifyMarket` is now the single entry point and answers with a reason. Ordinary result
+       * markets are still refused there, and anything unrecognised still fails closed.
+       */
+      const verdict = classifyMarket(name);
+      if (!verdict.eligible) continue;
+      const market = verdict.market;
 
-      const market = parseSpecialMarket(name);
-      if (!market) continue;
-
-      const line = parseLine(offer.raw.specifier);
-      if (line === null || !isHalfLine(line) || line <= 0) continue;
-
-      const outcome = parseOutcome(offer.raw.outcomeName);
-      if (!outcome) continue;
+      // The two structures validate differently, and neither accepts the other's shape. A total
+      // without a usable line is not a total; a comparison with one is not a comparison.
+      let line: number | null = null;
+      let outcome: SpecialOutcome;
+      if (market.structure === "WINNER") {
+        const w = parseWinnerOutcome(offer.raw.outcomeName);
+        if (!w) continue;
+        outcome = w;
+      } else {
+        line = parseLine(offer.raw.specifier);
+        if (line === null || !isHalfLine(line) || line <= 0) continue;
+        const o = parseOutcome(offer.raw.outcomeName);
+        if (!o) continue;
+        outcome = o;
+      }
 
       // A price at or below evens-on-the-stake is not a price we can value, and a missing one is
       // not a price at all.
@@ -118,7 +155,7 @@ export function candidatesFrom(bookmaker: string, fixtures: readonly FixtureOffe
 export function dedupe(candidates: readonly SpecialCandidate[]): SpecialCandidate[] {
   const best = new Map<string, SpecialCandidate>();
   for (const c of candidates) {
-    const key = `${c.event.externalId}|${c.market.kind}|${c.market.side}|${c.outcome}|${c.line}`;
+    const key = `${c.event.externalId}|${c.market.kind}|${c.market.side}|${c.market.structure}|${c.outcome}|${c.line ?? "-"}`;
     const existing = best.get(key);
     if (!existing || c.odds > existing.odds) best.set(key, c);
   }

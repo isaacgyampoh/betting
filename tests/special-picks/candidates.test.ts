@@ -56,7 +56,7 @@ describe("what becomes a candidate", () => {
       outcome: "OVER",
       odds: 1.85,
     });
-    expect(got[0].market).toEqual({ kind: "CORNERS", side: "MATCH", period: "FT" });
+    expect(got[0].market).toEqual({ kind: "CORNERS", side: "MATCH", period: "FT", structure: "TOTAL" });
   });
 
   it("accepts the other bookmaker's spelling of the same market", () => {

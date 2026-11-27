@@ -94,8 +94,16 @@ export async function GET(_req: Request, { params }: { params: Promise<{ referen
                   {leg.match.competition ?? "Football"} · {KICKOFF.format(new Date(leg.match.kickoffAt))}
                 </span>
                 <span style={{ fontSize: 26, marginTop: 10 }}>
-                  {leg.market.outcome === "OVER" ? "Over" : "Under"} {leg.market.line}{" "}
-                  {MARKET_SHORT[leg.market.kind] ?? leg.market.label.toLowerCase()}
+                  {/*
+                    The server words the selection, because a comparison market has neither a line
+                    nor an over/under and this card used to hardcode both. "Over null corners" is
+                    not a typo a reader forgives on something built to be screenshotted and shared.
+                  */}
+                  {leg.market.structure === "WINNER"
+                    ? leg.market.selection
+                    : `${leg.market.outcome === "OVER" ? "Over" : "Under"} ${leg.market.line} ${
+                        MARKET_SHORT[leg.market.kind] ?? leg.market.label.toLowerCase()
+                      }`}
                 </span>
               </div>
               <span style={{ fontSize: 34, fontWeight: 600 }}>{formatOdds(leg.price.odds)}</span>

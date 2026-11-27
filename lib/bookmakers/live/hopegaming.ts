@@ -164,6 +164,16 @@ export const INLINE_MARKET_IDS = [
   "900547", // Away Shots on Target Over/Under
   "900544", // Home Team Fouls Over/Under
   "900545", // Away Team Fouls Over/Under
+
+  // Statistical comparison markets - which side records more, quoted home/draw/away. Read off the
+  // same live fixture. These are not result markets: "Shots 1X2" asks which team had more shots,
+  // and a side can lose 3-0 while winning it.
+  "162", //    Corners 1X2
+  "900320", // Shots 1X2
+  "900318", // Shots on Target 1X2
+  "900539", // Fouls 1X2
+  "900570", // 1X2 Offsides
+  "900610", // Saves 1X2
 ] as const;
 
 

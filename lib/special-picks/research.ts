@@ -159,6 +159,28 @@ export async function research(
 }
 
 /**
+ * Each side's own recent counts, kept apart, for a comparison market.
+ *
+ * `research` merges both teams' histories into one sample because a total is one number about the
+ * fixture. A comparison is two numbers about two teams, and merging them would throw away the
+ * only thing it needs to know. The samples are the per-team ones the HOME and AWAY lines already
+ * draw, under the same cache keys, so a fixture that is being researched for those markets gets
+ * this for nothing.
+ */
+export async function researchSides(
+  kind: SpecialMarketKind,
+  homeTeamId: number,
+  awayTeamId: number,
+  provider: StatsProvider = statsProvider(),
+): Promise<{ home: Observation[]; away: Observation[]; incomplete: number }> {
+  const [h, a] = await Promise.all([
+    teamSample(provider, homeTeamId, kind, false),
+    teamSample(provider, awayTeamId, kind, false),
+  ]);
+  return { home: h.observations, away: a.observations, incomplete: h.incomplete + a.incomplete };
+}
+
+/**
  * How much of the window the provider actually covered.
  *
  * A sample of six drawn from sixteen attempts is not the same evidence as six from six, and the

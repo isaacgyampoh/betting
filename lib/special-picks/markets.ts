@@ -71,11 +71,22 @@ export type SpecialMarketKind =
 /** Whose count the line applies to. */
 export type SpecialSide = "MATCH" | "HOME" | "AWAY";
 
+/**
+ * What shape of bet the market is.
+ *
+ * `TOTAL` is a line: over or under a half number. `WINNER` is a comparison between the two sides
+ * on the same statistic, quoted three ways - home, away, or level. They need different data,
+ * different probability models and different settlement, so the distinction is carried in the
+ * type rather than inferred later from whether a line happens to be present.
+ */
+export type SpecialStructure = "TOTAL" | "WINNER";
+
 export type SpecialMarket = {
   kind: SpecialMarketKind;
   side: SpecialSide;
   /** Full time only for now; see the note above. */
   period: "FT";
+  structure: SpecialStructure;
 };
 
 /**
@@ -119,54 +130,112 @@ export function isForbiddenMarket(rawName: string): boolean {
  */
 const BY_NAME: Record<string, SpecialMarket> = {
   // --- corners ---
-  "corners - over/under": { kind: "CORNERS", side: "MATCH", period: "FT" },
-  "corners o/u": { kind: "CORNERS", side: "MATCH", period: "FT" },
-  "corners over/under": { kind: "CORNERS", side: "MATCH", period: "FT" },
-  "home team total corners": { kind: "CORNERS", side: "HOME", period: "FT" },
-  "away team total corners": { kind: "CORNERS", side: "AWAY", period: "FT" },
+  "corners - over/under": { kind: "CORNERS", side: "MATCH", period: "FT", structure: "TOTAL" },
+  "corners o/u": { kind: "CORNERS", side: "MATCH", period: "FT", structure: "TOTAL" },
+  "corners over/under": { kind: "CORNERS", side: "MATCH", period: "FT", structure: "TOTAL" },
+  "home team total corners": { kind: "CORNERS", side: "HOME", period: "FT", structure: "TOTAL" },
+  "away team total corners": { kind: "CORNERS", side: "AWAY", period: "FT", structure: "TOTAL" },
 
   // --- shots ---
-  "shots over/under": { kind: "SHOTS", side: "MATCH", period: "FT" },
-  "home team shots over/under": { kind: "SHOTS", side: "HOME", period: "FT" },
-  "away team shots over/under": { kind: "SHOTS", side: "AWAY", period: "FT" },
+  "shots over/under": { kind: "SHOTS", side: "MATCH", period: "FT", structure: "TOTAL" },
+  "home team shots over/under": { kind: "SHOTS", side: "HOME", period: "FT", structure: "TOTAL" },
+  "away team shots over/under": { kind: "SHOTS", side: "AWAY", period: "FT", structure: "TOTAL" },
 
   // --- shots on target ---
-  "shots on target over/under": { kind: "SHOTS_ON_TARGET", side: "MATCH", period: "FT" },
-  "home shots on target over/under": { kind: "SHOTS_ON_TARGET", side: "HOME", period: "FT" },
-  "away shots on target over/under": { kind: "SHOTS_ON_TARGET", side: "AWAY", period: "FT" },
-  "home team shots on target o/u": { kind: "SHOTS_ON_TARGET", side: "HOME", period: "FT" },
-  "away team shots on target o/u": { kind: "SHOTS_ON_TARGET", side: "AWAY", period: "FT" },
+  "shots on target over/under": { kind: "SHOTS_ON_TARGET", side: "MATCH", period: "FT", structure: "TOTAL" },
+  "home shots on target over/under": { kind: "SHOTS_ON_TARGET", side: "HOME", period: "FT", structure: "TOTAL" },
+  "away shots on target over/under": { kind: "SHOTS_ON_TARGET", side: "AWAY", period: "FT", structure: "TOTAL" },
+  "home team shots on target o/u": { kind: "SHOTS_ON_TARGET", side: "HOME", period: "FT", structure: "TOTAL" },
+  "away team shots on target o/u": { kind: "SHOTS_ON_TARGET", side: "AWAY", period: "FT", structure: "TOTAL" },
 
   // --- fouls ---
-  "fouls over/under": { kind: "FOULS", side: "MATCH", period: "FT" },
-  "home team fouls over/under": { kind: "FOULS", side: "HOME", period: "FT" },
-  "away team fouls over/under": { kind: "FOULS", side: "AWAY", period: "FT" },
+  "fouls over/under": { kind: "FOULS", side: "MATCH", period: "FT", structure: "TOTAL" },
+  "home team fouls over/under": { kind: "FOULS", side: "HOME", period: "FT", structure: "TOTAL" },
+  "away team fouls over/under": { kind: "FOULS", side: "AWAY", period: "FT", structure: "TOTAL" },
 
   // --- goalkeeper saves ---
   // One market name, priced identically by both bookmakers. There is no team variant: "Player
   // Saves" is the deep one (115 offers) and is out with the rest of the player markets.
-  "saves over/under": { kind: "SAVES", side: "MATCH", period: "FT" },
+  "saves over/under": { kind: "SAVES", side: "MATCH", period: "FT", structure: "TOTAL" },
 
   // --- shots from outside the box ---
-  "match shots outside box": { kind: "SHOTS_OUTSIDE_BOX", side: "MATCH", period: "FT" },
+  "match shots outside box": { kind: "SHOTS_OUTSIDE_BOX", side: "MATCH", period: "FT", structure: "TOTAL" },
+
+  // --- statistical winners -------------------------------------------------
+  //
+  // Three-way markets on which side records more of a statistic: home, away, or level. "Draw"
+  // here means the two teams finished equal on the count, not level on the scoreboard, and a
+  // side can lose 3-0 while winning this comfortably.
+  //
+  // Each name was read off a live fixture on 2026-11-27 together with its market id, listed here
+  // because the ids are what `INLINE_MARKET_IDS` has to ask for: Corners 1X2 (162), Shots 1X2
+  // (900320), Shots on Target 1X2 (900318), Fouls 1X2 (900539), 1X2 Offsides (900570), Saves 1X2
+  // (900610). All six settle by comparing two numbers the provider already returns.
+  //
+  // Bookings 1X2 (136) is deliberately absent, for the reason the card totals are: a red card
+  // cannot be corroborated, and a comparison decided one card apart flips on exactly the match
+  // where it matters.
+  "corners 1x2": { kind: "CORNERS", side: "MATCH", period: "FT", structure: "WINNER" },
+  "shots 1x2": { kind: "SHOTS", side: "MATCH", period: "FT", structure: "WINNER" },
+  "shots on target 1x2": { kind: "SHOTS_ON_TARGET", side: "MATCH", period: "FT", structure: "WINNER" },
+  "fouls 1x2": { kind: "FOULS", side: "MATCH", period: "FT", structure: "WINNER" },
+  "1x2 offsides": { kind: "OFFSIDES", side: "MATCH", period: "FT", structure: "WINNER" },
+  "saves 1x2": { kind: "SAVES", side: "MATCH", period: "FT", structure: "WINNER" },
 
   // --- offsides ---
-  "offsides over/under": { kind: "OFFSIDES", side: "MATCH", period: "FT" },
-  "home offsides over/under": { kind: "OFFSIDES", side: "HOME", period: "FT" },
-  "away offsides over/under": { kind: "OFFSIDES", side: "AWAY", period: "FT" },
-  "home team offsides over/under": { kind: "OFFSIDES", side: "HOME", period: "FT" },
-  "away team offsides over/under": { kind: "OFFSIDES", side: "AWAY", period: "FT" },
+  "offsides over/under": { kind: "OFFSIDES", side: "MATCH", period: "FT", structure: "TOTAL" },
+  "home offsides over/under": { kind: "OFFSIDES", side: "HOME", period: "FT", structure: "TOTAL" },
+  "away offsides over/under": { kind: "OFFSIDES", side: "AWAY", period: "FT", structure: "TOTAL" },
+  "home team offsides over/under": { kind: "OFFSIDES", side: "HOME", period: "FT", structure: "TOTAL" },
+  "away team offsides over/under": { kind: "OFFSIDES", side: "AWAY", period: "FT", structure: "TOTAL" },
 };
 
 /**
- * The market a raw bookmaker name describes, or null.
+ * Every statistical market name contains the statistic it is about.
  *
- * Null is the normal answer. Of 175 distinct names on one fixture, thirteen are listed here.
+ * This is the invariant that makes it safe for the table above to outrank the forbidden list.
+ * "Corners 1X2" and "Match Result" both match /\b1x2\b/ or its neighbours; the first names a
+ * statistic and the second does not. Checked over the whole table at module load, so a future
+ * edit that adds a bare result market to it fails immediately and loudly rather than quietly
+ * putting a full-time home win on a daily slip.
  */
-export function parseSpecialMarket(rawName: string): SpecialMarket | null {
+const STATISTIC_WORDS = /\b(corners?|shots?|sot|fouls?|offsides?|saves?)\b/;
+
+for (const name of Object.keys(BY_NAME)) {
+  if (!STATISTIC_WORDS.test(name)) {
+    throw new Error(`special market "${name}" names no statistic; it must not be in the registry`);
+  }
+}
+
+export type MarketVerdict =
+  | { eligible: true; market: SpecialMarket }
+  | { eligible: false; reason: "ordinary-result-market" | "not-in-registry" };
+
+/**
+ * What a raw bookmaker name is, as a decision with a reason.
+ *
+ * One entry point, used by every caller, because the previous arrangement had two: the registry
+ * lookup and a separate forbidden-name guard at the candidate boundary. "Corners 1X2" passed the
+ * first and was discarded by the second, so a statistical comparison market could be mapped,
+ * priced and still never reach a slip - the same silent-exclusion bug as the hardcoded market id
+ * list, one layer up.
+ *
+ * The order is deliberate. A name in the table has been measured and classified by hand, so it
+ * wins. Everything else falls through to the forbidden patterns, and anything still unrecognised
+ * is rejected: unknown markets fail closed, which is why the default answer here is "no".
+ */
+export function classifyMarket(rawName: string): MarketVerdict {
   const name = rawName.trim().toLowerCase().replace(/\s+/g, " ");
-  if (isForbiddenMarket(name)) return null;
-  return BY_NAME[name] ?? null;
+  const known = BY_NAME[name];
+  if (known) return { eligible: true, market: known };
+  if (isForbiddenMarket(name)) return { eligible: false, reason: "ordinary-result-market" };
+  return { eligible: false, reason: "not-in-registry" };
+}
+
+/** The market a raw bookmaker name describes, or null. Thin wrapper over `classifyMarket`. */
+export function parseSpecialMarket(rawName: string): SpecialMarket | null {
+  const v = classifyMarket(rawName);
+  return v.eligible ? v.market : null;
 }
 
 /**
@@ -176,27 +245,43 @@ export function parseSpecialMarket(rawName: string): SpecialMarket | null {
  * settled against a null read as 0 would mark every "over" as lost, which is the worst possible
  * way to be wrong: silent, plausible, and permanent in the published record.
  */
+/** The provider field each statistic is read from, for both settlement paths. */
+const STAT_FIELD = {
+  CORNERS: "corners",
+  SHOTS: "shotsTotal",
+  SHOTS_ON_TARGET: "shotsOnGoal",
+  FOULS: "fouls",
+  OFFSIDES: "offsides",
+  SAVES: "saves",
+  SHOTS_OUTSIDE_BOX: "shotsOutsideBox",
+} as const satisfies Record<SpecialMarketKind, keyof TeamStatistics>;
+
 export function actualFor(market: SpecialMarket, stats: TeamStatistics[]): number | null {
   const [home, away] = stats;
   if (!home || !away) return null;
 
-  const field = (
-    {
-      CORNERS: "corners",
-      SHOTS: "shotsTotal",
-      SHOTS_ON_TARGET: "shotsOnGoal",
-      FOULS: "fouls",
-      OFFSIDES: "offsides",
-      SAVES: "saves",
-      SHOTS_OUTSIDE_BOX: "shotsOutsideBox",
-    } as const
-  )[market.kind];
+  const field = STAT_FIELD[market.kind];
   const h = home[field];
   const a = away[field];
 
   if (market.side === "HOME") return h ?? null;
   if (market.side === "AWAY") return a ?? null;
   return h === null || h === undefined || a === null || a === undefined ? null : h + a;
+}
+
+/**
+ * Both sides' counts for the statistic, which is what a comparison market settles against.
+ *
+ * Separate from `actualFor` because a winner market is not graded against one number. Either side
+ * missing yields a null for that side, and the caller refuses to grade - a comparison settled
+ * against an absent count read as zero would hand the market to whichever team the provider
+ * happened to report.
+ */
+export function sidesFor(market: SpecialMarket, stats: TeamStatistics[]): { home: number | null; away: number | null } {
+  const [home, away] = stats;
+  if (!home || !away) return { home: null, away: null };
+  const field = STAT_FIELD[market.kind];
+  return { home: home[field] ?? null, away: away[field] ?? null };
 }
 
 /** Human label for the published pick, e.g. "Home team corners". */
@@ -210,6 +295,7 @@ export function marketLabel(market: SpecialMarket): string {
     SAVES: "goalkeeper saves",
     SHOTS_OUTSIDE_BOX: "shots from outside the box",
   }[market.kind];
+  if (market.structure === "WINNER") return `Most ${kind}`;
   const side = { MATCH: "Match", HOME: "Home team", AWAY: "Away team" }[market.side];
   return `${side} ${kind}`;
 }

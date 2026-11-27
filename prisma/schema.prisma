@@ -583,8 +583,12 @@ model SpecialPick {
   marketSide   String  @map("market_side")
   /// FT for now; firstHalf/secondHalf statistics exist, so H1 is reachable later.
   marketPeriod String  @default("FT") @map("market_period")
-  line         Decimal @db.Decimal(5, 2)
-  /// OVER | UNDER.
+  /// TOTAL (a line, over or under) | WINNER (which side records more of the statistic).
+  /// Defaulted so every row published before statistical winners existed reads correctly.
+  marketStructure String @default("TOTAL") @map("market_structure")
+  /// The half-number line for a TOTAL. Null on a WINNER, which compares two counts and has none.
+  line         Decimal? @db.Decimal(5, 2)
+  /// OVER | UNDER for a TOTAL; HOME | DRAW | AWAY for a WINNER.
   outcome      String
 
   // --- the price, kept strictly apart from our own estimate ---------------
@@ -639,7 +643,8 @@ model SpecialPickOdds {
   pickId    String   @map("pick_id") @db.Uuid
   bookmaker String
   odds      Decimal  @db.Decimal(10, 3)
-  line      Decimal  @db.Decimal(5, 2)
+  /// Null for a winner market, which has no line to record.
+  line      Decimal? @db.Decimal(5, 2)
   checkedAt DateTime @default(now()) @map("checked_at") @db.Timestamptz
 
   pick SpecialPick @relation(fields: [pickId], references: [id], onDelete: Cascade)

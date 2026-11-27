@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actualFor, isForbiddenMarket, marketLabel, parseSpecialMarket, SUPPORTED_MARKETS } from "@/lib/special-picks/markets";
+import { actualFor, classifyMarket, isForbiddenMarket, marketLabel, parseSpecialMarket, SUPPORTED_MARKETS } from "@/lib/special-picks/markets";
 import type { TeamStatistics } from "@/lib/stats/types";
 
 /**
@@ -112,7 +112,7 @@ describe("markets priced by the bookmaker that we still refuse", () => {
     "Player To Be Carded",
     "Match Cards",
     "Match Cards 1st Half",
-    "Shots 1X2",
+    "Bookings 1X2",
     "1st Half - Total Corners",
     "Team 2nd half shots on target",
   ])("%s is not published", (raw) => {
@@ -130,26 +130,26 @@ describe("what a selection is graded against", () => {
   const stats = [stat({ corners: 6, shotsTotal: 14, shotsOnGoal: 5 }), stat({ corners: 4, shotsTotal: 9, shotsOnGoal: 3 })];
 
   it("sums both sides for a match line", () => {
-    expect(actualFor({ kind: "CORNERS", side: "MATCH", period: "FT" }, stats)).toBe(10);
-    expect(actualFor({ kind: "SHOTS", side: "MATCH", period: "FT" }, stats)).toBe(23);
+    expect(actualFor({ kind: "CORNERS", side: "MATCH", period: "FT", structure: "TOTAL" }, stats)).toBe(10);
+    expect(actualFor({ kind: "SHOTS", side: "MATCH", period: "FT", structure: "TOTAL" }, stats)).toBe(23);
   });
 
   it("takes one side for a team line", () => {
-    expect(actualFor({ kind: "CORNERS", side: "HOME", period: "FT" }, stats)).toBe(6);
-    expect(actualFor({ kind: "SHOTS_ON_TARGET", side: "AWAY", period: "FT" }, stats)).toBe(3);
+    expect(actualFor({ kind: "CORNERS", side: "HOME", period: "FT", structure: "TOTAL" }, stats)).toBe(6);
+    expect(actualFor({ kind: "SHOTS_ON_TARGET", side: "AWAY", period: "FT", structure: "TOTAL" }, stats)).toBe(3);
   });
 
   // The worst possible way to be wrong: silent, plausible and permanent in the published record.
   it("returns null rather than zero when the statistic is missing", () => {
     const missing = [stat({ corners: null }), stat({ corners: 4 })];
-    expect(actualFor({ kind: "CORNERS", side: "MATCH", period: "FT" }, missing)).toBeNull();
-    expect(actualFor({ kind: "CORNERS", side: "HOME", period: "FT" }, missing)).toBeNull();
+    expect(actualFor({ kind: "CORNERS", side: "MATCH", period: "FT", structure: "TOTAL" }, missing)).toBeNull();
+    expect(actualFor({ kind: "CORNERS", side: "HOME", period: "FT", structure: "TOTAL" }, missing)).toBeNull();
     // The side that does have a figure is still gradeable.
-    expect(actualFor({ kind: "CORNERS", side: "AWAY", period: "FT" }, missing)).toBe(4);
+    expect(actualFor({ kind: "CORNERS", side: "AWAY", period: "FT", structure: "TOTAL" }, missing)).toBe(4);
   });
 
   it("returns null when there are no statistics at all", () => {
-    expect(actualFor({ kind: "CORNERS", side: "MATCH", period: "FT" }, [])).toBeNull();
+    expect(actualFor({ kind: "CORNERS", side: "MATCH", period: "FT", structure: "TOTAL" }, [])).toBeNull();
   });
 });
 
@@ -180,8 +180,8 @@ describe("the supported set", () => {
   });
 
   it("labels a selection in words a reader understands", () => {
-    expect(marketLabel({ kind: "CORNERS", side: "HOME", period: "FT" })).toBe("Home team corners");
-    expect(marketLabel({ kind: "SHOTS_ON_TARGET", side: "MATCH", period: "FT" })).toBe("Match shots on target");
+    expect(marketLabel({ kind: "CORNERS", side: "HOME", period: "FT", structure: "TOTAL" })).toBe("Home team corners");
+    expect(marketLabel({ kind: "SHOTS_ON_TARGET", side: "MATCH", period: "FT", structure: "TOTAL" })).toBe("Match shots on target");
   });
 });
 
@@ -238,11 +238,9 @@ describe("markets we can price but cannot settle", () => {
    * unsettleable rather than as zero. That is the distinction that keeps throw-ins out.
    */
   it("publishes match saves and match shots from outside the box", () => {
-    expect(parseSpecialMarket("Saves Over/Under")).toEqual({ kind: "SAVES", side: "MATCH", period: "FT" });
+    expect(parseSpecialMarket("Saves Over/Under")).toEqual({ kind: "SAVES", side: "MATCH", period: "FT", structure: "TOTAL" });
     expect(parseSpecialMarket("Match Shots Outside Box")).toEqual({
-      kind: "SHOTS_OUTSIDE_BOX",
-      side: "MATCH",
-      period: "FT",
+      kind: "SHOTS_OUTSIDE_BOX", side: "MATCH", period: "FT", structure: "TOTAL",
     });
   });
 
@@ -265,9 +263,61 @@ describe("markets we can price but cannot settle", () => {
   });
 
   // The brief's hard exclusions, restated against the real names the book uses.
-  it("still refuses every result and goals market", () => {
-    for (const name of ["1X2", "Double Chance", "Over/Under", "Both Teams To Score", "Corners 1X2", "Fouls 1X2", "Shots 1X2"]) {
-      expect(parseSpecialMarket(name)).toBeNull();
+  /**
+   * The distinction the whole classification exists for.
+   *
+   * "Shots 1X2" and "Match Result" both contain a three-way result market's vocabulary. The
+   * first names a statistic and is a comparison between two teams' shot counts; the second names
+   * none and is an ordinary home-win-draw-away bet, which must never reach a daily slip. The
+   * registry outranks the forbidden patterns, so the guard that keeps the two apart is the
+   * invariant that every registry key names a statistic - asserted below as well as at load.
+   */
+  it("still refuses every ordinary result and goals market", () => {
+    for (const name of [
+      "1X2",
+      "Match Result",
+      "Double Chance",
+      "Over/Under",
+      "Both Teams To Score",
+      "Draw No Bet",
+      "Correct Score",
+      "HT/FT",
+      "Asian Handicap",
+      "To Win Both Halves",
+    ]) {
+      expect(parseSpecialMarket(name), name).toBeNull();
+      expect(classifyMarket(name).eligible, name).toBe(false);
     }
+  });
+
+  it("recognises a statistical comparison as its own structure", () => {
+    for (const [name, kind] of [
+      ["Corners 1X2", "CORNERS"],
+      ["Shots 1X2", "SHOTS"],
+      ["Shots on Target 1X2", "SHOTS_ON_TARGET"],
+      ["Fouls 1X2", "FOULS"],
+      ["1X2 Offsides", "OFFSIDES"],
+      ["Saves 1X2", "SAVES"],
+    ] as const) {
+      expect(parseSpecialMarket(name), name).toEqual({ kind, side: "MATCH", period: "FT", structure: "WINNER" });
+    }
+  });
+
+  /** Every name in the registry names a statistic. This is what makes it safe to outrank the list. */
+  it("holds the invariant that lets the registry outrank the forbidden patterns", () => {
+    for (const m of SUPPORTED_MARKETS) {
+      expect(marketLabel(m).toLowerCase()).toMatch(/corner|shot|foul|offside|save|outside the box/);
+    }
+  });
+
+  /** Bookings are priced as a comparison too, and stay out for the red-card reason. */
+  it("refuses the bookings comparison, like the booking totals", () => {
+    expect(parseSpecialMarket("Bookings 1X2")).toBeNull();
+    expect(parseSpecialMarket("1st Half - Booking 1X2")).toBeNull();
+  });
+
+  it("gives a reason for refusing, not just a null", () => {
+    expect(classifyMarket("Match Result")).toEqual({ eligible: false, reason: "ordinary-result-market" });
+    expect(classifyMarket("Nonsense Market")).toEqual({ eligible: false, reason: "not-in-registry" });
   });
 });

@@ -2,7 +2,8 @@ import "server-only";
 import { db } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { statsProvider } from "@/lib/services/stats";
-import { actualFor, type SpecialMarket } from "@/lib/special-picks/markets";
+import { actualFor, sidesFor, type SpecialMarket } from "@/lib/special-picks/markets";
+import { comparisonResult } from "@/lib/special-picks/compare";
 
 /**
  * Grading published special picks from the match's own statistics.
@@ -60,8 +61,34 @@ export async function settleSpecialPicks(now = new Date()): Promise<{ settled: n
       kind: pick.marketKind as SpecialMarket["kind"],
       side: pick.marketSide as SpecialMarket["side"],
       period: "FT",
+      structure: pick.marketStructure as SpecialMarket["structure"],
     };
-    const actual = playedOut ? actualFor(market, stats) : null;
+
+    /**
+     * A comparison is graded from two counts, not one.
+     *
+     * `actual` records the margin, home minus away, because a single number is what the column
+     * holds and the margin is the one that carries meaning: its sign is the result and its size
+     * is how comfortable it was. A null on either side leaves the whole thing ungraded, which is
+     * the same rule the totals take - an absent count is not a zero, and reading it as one would
+     * award the market to whichever team the provider happened to report.
+     */
+    let actual: number | null = null;
+    let won = false;
+    if (playedOut && market.structure === "WINNER") {
+      const { home, away } = sidesFor(market, stats);
+      const result = comparisonResult(home, away);
+      if (result !== null) {
+        actual = (home as number) - (away as number);
+        won = result === pick.outcome;
+      }
+    } else if (playedOut) {
+      actual = actualFor(market, stats);
+      if (actual !== null) {
+        const line = Number(pick.line);
+        won = pick.outcome === "OVER" ? actual > line : actual < line;
+      }
+    }
 
     if (actual === null) {
       // Too old to keep waiting for: void it and say so, rather than letting it sit outside the
@@ -75,9 +102,6 @@ export async function settleSpecialPicks(now = new Date()): Promise<{ settled: n
       }
       continue;
     }
-
-    const line = Number(pick.line);
-    const won = pick.outcome === "OVER" ? actual > line : actual < line;
 
     await db.specialPick.update({
       where: { id: pick.id },
@@ -183,7 +207,12 @@ export async function refreshSpecialOdds(now = new Date()): Promise<{ checked: n
         c.market.kind === pick.marketKind &&
         c.market.side === pick.marketSide &&
         c.outcome === pick.outcome &&
-        Math.abs(c.line - Number(pick.line)) < 1e-9,
+        // A winner market has no line on either side; a total must match the one it was published
+        // at. Comparing a null against Number(null) would read as 0 and quietly match the wrong
+        // offer, so the two cases are separated rather than coerced.
+        (c.line === null || pick.line === null
+          ? c.line === null && pick.line === null
+          : Math.abs(c.line - Number(pick.line)) < 1e-9),
     );
     if (!match) continue;
     checked++;

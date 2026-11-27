@@ -64,11 +64,22 @@ export function SpecialSlip({ slip, shareUrl }: { slip: SpecialSlipView; shareUr
               </div>
             </div>
 
+            {/*
+              A comparison market has no line and no over/under, so this printed "Over null".
+              The wording comes from the server, which builds it once for the page, the share
+              image, the API and the app so the four cannot disagree about what was predicted.
+            */}
             <p className="mt-2 text-sm">
-              <span className="text-muted-foreground">{leg.market.label}: </span>
-              <span className="font-medium">
-                {leg.market.outcome === "OVER" ? "Over" : "Under"} {leg.market.line}
-              </span>
+              {leg.market.structure === "WINNER" ? (
+                <span className="font-medium">{leg.market.selection}</span>
+              ) : (
+                <>
+                  <span className="text-muted-foreground">{leg.market.label}: </span>
+                  <span className="font-medium">
+                    {leg.market.outcome === "OVER" ? "Over" : "Under"} {leg.market.line}
+                  </span>
+                </>
+              )}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">{leg.reason}</p>
             <p className="mt-1 text-xs text-muted-foreground">
